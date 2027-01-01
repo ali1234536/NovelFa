@@ -2,6 +2,9 @@
 
 نسخه‌ی آماده‌ی ویندوز را از بخش [Releases](https://github.com/ali1234536/NovelFa/releases) دانلود کنید؛ فایل ZIP را استخراج و `NovelFa.exe` را اجرا کنید. راهنمای فارسی داخل فایل `راهنما.txt` است.
 
+
+> **نسخه‌ی جدید Beta 3 (Native 0.3.0)** با معماری Rust + Slint در پوشه‌ی [`native/`](native/) است و فایل آماده‌ی ویندوزش در [Releases](https://github.com/ali1234536/NovelFa/releases) قرار دارد. کد زیر مربوط به Beta 2 است.
+
 ---
 
 # NovelFa desktop beta 0.2.0-beta.2

@@ -1,0 +1,34 @@
+[workspace]
+members=["core"]
+resolver="2"
+[package]
+name="novelfa-native"
+version="0.3.0"
+edition="2021"
+rust-version="1.94"
+[dependencies]
+novelfa-core={path="core"}
+slint={ version="=1.15.1",default-features=false,features=["std","compat-1-2","backend-winit-x11","renderer-software","raw-window-handle-06"] }
+serde_json="1"
+serde={version="1",features=["derive"]}
+zip={ version="4.6",default-features=false,features=["deflate"] }
+roxmltree="0.21"
+percent-encoding="2"
+base64="0.22"
+image={version="0.25",default-features=false,features=["jpeg","png","gif","webp","bmp"]}
+libloading="0.8"
+[target.'cfg(windows)'.dependencies]
+wry={version="=0.58.3",default-features=false}
+raw-window-handle="0.6"
+windows-sys={version="0.61",features=["Win32_UI_Controls_Dialogs","Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_System_Com","Win32_System_SystemInformation","Win32_Graphics_Gdi"]}
+[profile.release]
+opt-level=1
+strip=true
+debug=false
+[profile.release.build-override]
+opt-level=0
+[profile.dev]
+debug=false
+incremental=false
+[target.'cfg(target_os="linux")'.dependencies]
+fontique={version="0.7",default-features=false,features=["fontconfig-dlopen"]}

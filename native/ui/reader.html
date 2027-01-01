@@ -1,0 +1,20 @@
+<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'self' 'unsafe-inline';img-src 'self' data:;font-src 'self' data:;frame-src 'self';form-action 'none';base-uri 'self';object-src 'none';connect-src 'none'">
+<meta name="referrer" content="no-referrer">
+<style>
+html,body,iframe{margin:0;width:100%;height:100%;display:block;border:0;background:#11101b;overflow:hidden}
+#popover{position:absolute;bottom:22px;max-height:32vh;overflow:auto;inset-inline:8%;padding:18px 26px 18px 42px;background:#27233c;border:1px solid #8674a0;color:white;line-height:1.95;font:17px/2 Vazir,Tahoma,sans-serif;border-radius:14px;box-shadow:0 5px 24px #0006}
+button{position:absolute;left:10px;top:7px;background:none;color:#dcc8ff;border:0;font-size:24px;cursor:pointer}
+@font-face{font-family:Vazir;src:url('/v.ttf')}
+</style>
+</head>
+<body>
+<iframe sandbox="allow-same-origin" title="صفحهٔ کتاب"></iframe>
+<div id="popover" hidden><button aria-label="بستن">×</button><span></span></div>
+<script src="/purify.js"></script>
+<script src="/reader.js"></script>
+</body>
+</html>
