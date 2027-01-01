@@ -1,19 +1,19 @@
-# ناول‌فا Beta 3 — Native 0.3.0
+# ناول‌فا Beta 4 — Native 0.4.0
 
-نسخه‌ی آماده‌ی ویندوز را از بخش [Releases](https://github.com/ali1234536/NovelFa/releases) دانلود کنید؛ فایل ZIP را استخراج و `NovelFa-Native.exe` را اجرا کنید. هر دو فایل DLL باید کنار برنامه بمانند. راهنمای فارسی داخل فایل `README-FA.txt` است.
+نسخه‌ی آماده‌ی ویندوز را از بخش [Releases](https://github.com/ali1234536/NovelFa/releases) دانلود کنید: نسخه‌ی نصبی با `NovelFa-Native-0.4-Setup.exe` یا نسخه‌ی ZIP که باید استخراج شود و `NovelFa-Native.exe` اجرا شود؛ هر دو فایل DLL باید کنار برنامه بمانند. راهنمای فارسی داخل فایل `README-FA.txt` است.
 
 ---
 
-# NovelFa Native 0.3.0 preview 1
+# NovelFa Native 0.4.0 preview 1
 
 Persian desktop book reader for Windows x86-64. See README-FA.txt for usage, limitations and backup instructions. Beta 2 and this build share the same per-user library. Back up your data before testing and run one instance at a time.
 
 ## Design
 
-* The main executable uses Slint, winit and a software renderer. The SQLite catalog starts on a worker while Slint initializes. Covers are decoded off the UI thread for the current 35-book shelf page. The About panel reports the process-internal duration up to window creation. External launch latency and first paint require a separate Windows measurement.
+* The main executable uses Slint, winit and a software renderer. The SQLite catalog starts on a worker while Slint initializes. Covers are decoded off the UI thread for the current 35-book shelf page. The native event loop can paint the window before the catalog is ready. Each cover replaces one model row. The About panel reports separate process-internal durations to window creation and shelf availability. External launch latency and first paint require a separate Windows measurement.
 * The core uses the version 2 schema and book identifiers. Physical book files and the SQLite database stay under the same library directory. Group updates are transactional. Snapshots use SQLite VACUUM INTO and include book payloads. Settings and reading state preserve unrecognized fields on updates.
-* Only the EPUB reader creates a Wry child WebView2 instance. The GNU binary links the small WebView2 loader at process start. A private protocol serves bundled code and size-limited chapter assets. The trusted shell sanitizes markup using DOMPurify and renders in a sandbox with scripting disabled. The native controller owns the archive, prefetch, search, navigation, bookmarks and position. Dropping the reader releases the child view. WebView2 can retain its own subprocesses and disk caches.
-* PDFium loads from the executable directory only when a PDF opens. The PDF stays on a single worker thread. CBZ pages and text formats use the native Slint viewer. Importing DOCX or FB2 retains the extracted text in the library. Keep the original files.
+* Only the EPUB reader creates a Wry child WebView2 instance. The GNU binary links the small WebView2 loader at process start. A private protocol serves bundled code and size-limited chapter assets. The trusted shell sanitizes markup using DOMPurify and renders in a sandbox with scripting disabled. The native controller owns the archive, prefetch, search, navigation, bookmarks, notes and position. In paged mode the sandboxed document flows through single-viewport CSS columns. Its trusted parent handles page turns and sends a boundary event back to Rust. Use the scroll mode for layouts unsuited to columns. Dropping the reader releases the child view. WebView2 can retain its own subprocesses and disk caches.
+* PDFium loads from the executable directory only when a PDF opens. The PDF stays on a single worker thread. Text requests for search are interleaved one page at a time with rendering. Search reads up to 300,000 characters per page, returning the first matching excerpt per page up to 250 pages. It does not perform OCR. CBZ pages and text formats use the native Slint viewer. Importing DOCX or FB2 retains the extracted text in the library. Keep the original files.
 
 ## Build
 
@@ -27,6 +27,12 @@ Run the resulting novelfa-native.exe on Windows with the two x64 DLLs next to it
 Package the GNU build using Python 3.11+ with the release DLLs in a separate folder.
 
     python3 tools/package.py /path/to/dll-folder /path/to/NovelFa-Native-Win64.zip
+
+To build the optional Farsi, per-user setup package use NSIS 3 with the Modern UI 2 headers. Use an absolute path to the folder containing the same two DLLs as the ZIP and run the command from the repository root.
+
+    makensis -NOCD -DDLLDIR=/absolute/path/to/dll-folder tools/windows.nsi
+
+The installer writes the program to the current user's local Programs directory, registers an uninstaller in HKCU and offers a desktop shortcut. It does not download WebView2. Uninstall removes packaged files and shortcuts, leaving the user profile and backups alone.
 
 ## Tests
 
@@ -48,4 +54,4 @@ For repeatable PDF tests install reportlab in a Python environment and choose an
 
 ## Checks on the preview build
 
-Seven core unit tests passed. The headless Linux Slint check used an isolated catalog, simulated pointer clicks, checked multi-file import and pagination, opened EPUB resources, saved text position and bookmarks, re-opened the book, rendered PDFs including a password-protected sample, and made a backup. The bundled EPUB shell passed its Chromium test with local fonts, CSS, SVG, image, footnote, selection, highlighting, resume and blocked external requests. The Windows PE and its DLL exports were inspected. The complete desktop process has yet to be run on Windows.
+Seven core unit tests passed. The headless Linux Slint check used an isolated catalog, simulated pointer clicks, checked multi-file import and pagination, opened EPUB resources, saved text position and bookmarks, re-opened the book, rendered PDFs including a password-protected sample, and made a backup. The bundled EPUB shell passed its Chromium test with local fonts, CSS, SVG, image, footnote, selection, highlighting, resume and blocked external requests. The Windows PE and its DLL exports were inspected. The 0.4 tests also cover RTL/LTR pagination, reflow, notes, PDF text search and fitting, a leap-day boundary, and renaming and removing collections. The complete desktop process and the installer have yet to be run on Windows. This preview has no verified Windows latency, memory, frame rate or full C# parity claim.

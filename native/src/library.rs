@@ -1,10 +1,11 @@
+use super::Bar;
 use super::{
     epub::normalize, err, fa, media::Bitmap, platform, reading::Reader, rows, App, Card, Item,
     Reply,
 };
 use novelfa_core::Library;
 use serde_json::{json, Value};
-use slint::{Image, SharedString};
+use slint::{Image, Model, SharedString};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -167,7 +168,10 @@ impl Desktop {
             }
         });
         let mut prefs = data["prefs"].take();
-        let books = data["books"].take().as_array().cloned().unwrap_or_default();
+        let books = match data["books"].take() {
+            Value::Array(v) => v,
+            _ => vec![],
+        };
         if !prefs["groups"].is_array() {
             prefs["groups"] = json!([])
         }
@@ -232,6 +236,7 @@ impl Desktop {
                 .unwrap_or(self.section.strip_prefix("g:").unwrap_or(""))
         };
         ui.set_heading(heading.into());
+        ui.set_group_selected(self.section.starts_with("g:"));
         let groups = self.prefs["groups"]
             .as_array()
             .into_iter()
@@ -341,6 +346,93 @@ impl Desktop {
         ui.set_shelf_y(0.);
         self.refresh(ui);
         self.list(ui);
+    }
+    fn change_group(&mut self, ui: &App, new_name: Option<&str>) -> Reply<()> {
+        let old = self
+            .section
+            .strip_prefix("g:")
+            .ok_or("مجموعه انتخاب نشده است.")?;
+        let mut prefs = self.prefs.clone();
+        let groups = prefs["groups"].as_array().ok_or("مجموعه‌ها پیدا نشدند.")?;
+        if !groups.iter().any(|v| v == old) {
+            return Err("مجموعه پیدا نشد.".into());
+        }
+        let next = new_name.map(str::trim);
+        if let Some(s) = next {
+            if s.is_empty() || s.chars().count() > 40 {
+                return Err("نامی بین ۱ تا ۴۰ حرف وارد کنید.".into());
+            }
+            if old != s && groups.iter().any(|v| v == s) {
+                return Err("این نام قبلاً استفاده شده است.".into());
+            }
+        }
+        let replace = |items: &mut Value| {
+            let Some(a) = items.as_array_mut() else {
+                return false;
+            };
+            if !a.iter().any(|v| v == old) {
+                return false;
+            }
+            if let Some(s) = next {
+                for val in a.iter_mut().filter(|v| **v == old) {
+                    *val = json!(s);
+                }
+            } else {
+                a.retain(|v| v != old);
+            }
+            true
+        };
+        replace(&mut prefs["groups"]);
+        if prefs["pinned"].is_array() {
+            replace(&mut prefs["pinned"]);
+        }
+        let mut updates = Vec::new();
+        for book in &self.books {
+            if book["state"]["groups"].is_array() {
+                let mut state = book["state"].clone();
+                if replace(&mut state["groups"]) {
+                    updates.push(json!({"id":key(book),"state":state}));
+                }
+            }
+        }
+        self.db
+            .run(json!({"op":"batch","state":{"books":updates,"prefs":prefs}}))
+            .map_err(err)?;
+        self.prefs = prefs;
+        for book in &mut self.books {
+            if book["state"]["groups"].is_array() {
+                replace(&mut book["state"]["groups"]);
+            }
+        }
+        ui.set_modal("".into());
+        let section = next.map(|s| format!("g:{s}")).unwrap_or("all".into());
+        self.reset(ui, &section);
+        Ok(())
+    }
+    fn report(&self, ui: &App) {
+        let counts = |k| fa(self.books.iter().filter(|b| matches(b, k)).count());
+        let history = &self.prefs["history"];
+        let week = platform::week()
+            .into_iter()
+            .map(|(key, day)| {
+                let secs = history[&key].as_f64().unwrap_or(0.).max(0.);
+                (day, secs / 60.)
+            })
+            .collect::<Vec<_>>();
+        let goal = self.prefs["goal"].as_f64().unwrap_or(20.).max(1.);
+        let max = week.iter().map(|day| day.1).fold(goal, f64::max);
+        let sum = week.iter().map(|d| d.1).sum::<f64>();
+        ui.set_week(rows(
+            week.iter()
+                .map(|&(day, value)| Bar {
+                    label: day.into(),
+                    minutes: fa(value as u64).into(),
+                    ratio: (value / max) as f32,
+                    reached: value >= goal,
+                })
+                .collect(),
+        ));
+        ui.set_report(format!("{} کتاب   ·   {} در حال مطالعه   ·   {} تمام‌شده\n۷ روز اخیر  {} دقیقه    ·    مجموع  {} دقیقه",counts("all"),counts("reading"),counts("done"),fa(sum as u64),fa((self.prefs["lifetime"].as_f64().unwrap_or(0.)/60.)as u64)).into());
     }
     fn settings(&mut self) -> Reply<()> {
         self.db
@@ -587,10 +679,17 @@ impl Desktop {
                     self.settings()?;
                     self.goal(ui)
                 }
-                let count = |k| fa(self.books.iter().filter(|b| matches(b, k)).count());
-                ui.set_report(format!("کتاب‌ها     {}\nتمام‌شده     {}\nدر حال مطالعه     {}\nزمان مطالعهٔ ثبت‌شده     {} دقیقه\n\nتنظیم هدف روزانه",count("all"),count("done"),count("reading"),fa((self.prefs["lifetime"].as_f64().unwrap_or(0.)/60.) as u64)).into());
+                self.report(ui);
                 ui.set_modal("stats".into())
             }
+            "editgroup" => {
+                if let Some(name) = self.section.strip_prefix("g:") {
+                    ui.set_group_name(name.into());
+                    ui.set_modal("change-group".into());
+                }
+            }
+            "renamegroup" => self.change_group(ui, Some(arg))?,
+            "dropgroup" if ui.get_modal() == "drop-group" => self.change_group(ui, None)?,
             "group" => {
                 self.selected = arg.into();
                 ui.set_modal("group".into());
@@ -716,7 +815,7 @@ impl Desktop {
             ui.set_status("".into());
             self.notice = None
         }
-        let mut dirty = false;
+
         for _ in 0..6 {
             let Ok(msg) = self.rx.try_recv() else { break };
             match msg {
@@ -725,8 +824,18 @@ impl Desktop {
                         if !self.queued.contains(&id) {
                             continue;
                         }
-                        self.images.insert(id, img.image());
-                        dirty = true
+                        let picture = img.image();
+                        let cards = ui.get_cards();
+                        if let Some((idx, mut card)) = cards
+                            .iter()
+                            .enumerate()
+                            .find(|(_, card)| card.key.as_str() == id)
+                        {
+                            card.cover = picture.clone();
+                            card.has_cover = true;
+                            cards.set_row_data(idx, card);
+                        }
+                        self.images.insert(id, picture);
                     }
                 }
                 Done::Added(r) => {
@@ -763,8 +872,6 @@ impl Desktop {
             if self.clock.elapsed().as_secs() >= 12 {
                 self.track(ui)?
             }
-        } else if dirty {
-            self.list(ui)
         }
         Ok(())
     }

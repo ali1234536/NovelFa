@@ -50,6 +50,54 @@ const origin='http://nfbook.localhost'
  await send({...cfg,index:1,marks:[quote],ratio:.55,style:{size:23,original:false,sepia:true}})
  await waitFor(()=>messages.some(m=>m.type==='scroll'&&m.index===1&&m.ratio>.5))
  assert.equal(await page.evaluate(()=>document.querySelector('iframe').contentWindow.CSS.highlights.get('saved').size),1)
+ const turn=delta=>page.evaluate(delta=>window.reader.turn(delta),delta)
+ const latest=(index,type='scroll')=>messages.findLast(m=>m.index===index&&m.type===type)
+ for(const [index,dir] of [[2,'rtl'],[3,'ltr']]){
+   const pagedStyle={paged:true,size:22,spacing:1.9,width:620,font:0}
+   const body=Array.from({length:75},(_,i)=>'<p id="p'+i+'">'+i+' '+(dir==='rtl'?'در راه خانه باران گرفته بود. ':'Walking home in the rain. ').repeat(4)+'</p>').join('')
+   const sample={...cfg,html:'<html dir="'+dir+'"><body>'+body+'</body></html>',index,style:pagedStyle}
+   await send(sample)
+   await waitFor(()=>latest(index))
+   const initial=latest(index)
+   console.log('paging',dir,initial)
+   assert(initial.pages>5);assert.equal(initial.current,1)
+   const firstLine=()=>page.evaluate(()=>{
+     const d=document.querySelector('iframe').contentDocument
+     return [...d.querySelectorAll('p')].find(n=>[...n.getClientRects()].some(r=>r.left>=-1&&r.right<=d.defaultView.innerWidth+1))?.id
+   })
+   assert.equal(await firstLine(),'p0')
+   await turn(1)
+   await waitFor(()=>latest(index)?.current===2)
+   assert.notEqual(await firstLine(),'p0')
+   await turn(-1);await turn(-1)
+   await waitFor(()=>latest(index,'edge')?.delta===-1)
+   await send({...sample,index:index+10,ratio:1})
+   await waitFor(()=>latest(index+10))
+   assert.equal(latest(index+10).current,initial.pages)
+   await turn(1)
+   await waitFor(()=>latest(index+10,'edge')?.delta===1)
+   await send({...sample,index:index+20,anchor:'p44'})
+   await waitFor(()=>latest(index+20))
+   const inView=()=>page.evaluate(()=>{
+     const d=document.querySelector('iframe').contentDocument
+     return [...d.querySelector('#p44').getClientRects()].some(r=>r.left>=-1&&r.right<=d.defaultView.innerWidth+1)
+   })
+   assert(await inView())
+   const last=latest(index+20).ratio
+   await page.setViewportSize({width:720,height:595})
+   await page.waitForTimeout(220)
+   assert(Math.abs(latest(index+20).ratio-last)<.12)
+   await page.evaluate(s=>window.reader.style({...s,size:32,font:1,spacing:2.4}),pagedStyle)
+   await page.waitForTimeout(150)
+   assert(latest(index+20).pages>initial.pages)
+   assert(Math.abs(latest(index+20).ratio-last)<.15)
+   await page.evaluate(s=>window.reader.style({...s,paged:false}),pagedStyle)
+   await page.waitForTimeout(120)
+   assert.equal(latest(index+20).pages,1)
+   assert(Math.abs(latest(index+20).ratio-last)<.15)
+   await page.setViewportSize({width:930,height:665})
+ }
+ console.log('PASS RTL and LTR pagination, navigation, restoration, resizing and text reflow')
  assert.deepEqual(blocked,[]);assert.deepEqual(errors,[])
  console.log('PASS: local CSS, font, image, SVG, footnote, internal navigation, quotes, highlights, resume, script and network isolation')
  }finally{await browser.close()}

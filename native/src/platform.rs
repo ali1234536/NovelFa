@@ -50,23 +50,71 @@ pub fn choose(_: &App) -> Vec<PathBuf> {
     vec![]
 }
 
-#[cfg(windows)]
-pub fn today() -> String {
-    use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
-    let t = unsafe {
+// Use local calendar dates just like Date.toDateString() in Beta 2.
+// Subtract calendar days, not 86400-second intervals across clock changes.
+fn local_date() -> (u16, usize, u16, usize) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
         let mut t = SYSTEMTIME::default();
-        GetLocalTime(&mut t);
-        t
-    };
-    let wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][t.wDayOfWeek as usize];
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ][t.wMonth as usize - 1];
-    format!("{wd} {month} {:02} {}", t.wDay, t.wYear)
+        unsafe {
+            GetLocalTime(&mut t);
+        }
+        (t.wYear, t.wMonth as usize, t.wDay, t.wDayOfWeek as usize)
+    }
+    #[cfg(not(windows))]
+    {
+        (2024, 3, 1, 5)
+    }
 }
-#[cfg(not(windows))]
+fn day_key((year, month, day, weekday): (u16, usize, u16, usize)) -> String {
+    let wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday];
+    let mon = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][month - 1];
+    format!("{wd} {mon} {day:02} {year}")
+}
 pub fn today() -> String {
-    "test-day".into()
+    day_key(local_date())
+}
+pub fn week() -> Vec<(String, &'static str)> {
+    let (mut y, mut m, mut d, mut w) = local_date();
+    let mut days = vec![];
+    for i in 0..7 {
+        let label = if i == 0 {
+            "امروز"
+        } else {
+            ["ی‌", "د", "س", "چ", "پ", "ج", "ش"][w]
+        };
+        days.push((day_key((y, m, d, w)), label));
+        w = (w + 6) % 7;
+        if d > 1 {
+            d -= 1;
+        } else {
+            if m == 1 {
+                m = 12;
+                y -= 1;
+            } else {
+                m -= 1;
+            }
+            let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+            d = [
+                31,
+                if leap { 29 } else { 28 },
+                31,
+                30,
+                31,
+                30,
+                31,
+                31,
+                30,
+                31,
+                30,
+                31,
+            ][m - 1];
+        }
+    }
+    days
 }
 
 #[cfg(windows)]

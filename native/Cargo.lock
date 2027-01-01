@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "novelfa-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "encoding_rs",
  "percent-encoding",
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "novelfa-native"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "fontique",

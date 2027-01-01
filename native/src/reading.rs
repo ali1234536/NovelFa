@@ -20,8 +20,12 @@ use std::{
 };
 
 // PDFium remains on its owner thread and receives page numbers only.
+enum PageJob {
+    Draw(usize),
+    Extract(usize, mpsc::Sender<String>),
+}
 struct Pages {
-    input: mpsc::Sender<usize>,
+    input: mpsc::Sender<PageJob>,
     output: mpsc::Receiver<(usize, Reply<Bitmap>)>,
     count: usize,
 }
@@ -39,12 +43,20 @@ impl Pages {
                 if init.send(Ok(doc.count)).is_err() {
                     return;
                 }
-                while let Ok(mut i) = rx.recv() {
-                    while let Ok(next) = rx.try_recv() {
-                        i = next;
+                while let Ok(job) = rx.recv() {
+                    let mut request = None;
+                    for j in std::iter::once(job).chain(rx.try_iter().take(16)) {
+                        match j {
+                            PageJob::Draw(i) => request = Some(i),
+                            PageJob::Extract(i, answer) => {
+                                let _ = answer.send(doc.text(i));
+                            }
+                        }
                     }
-                    if tx.send((i, doc.draw(i))).is_err() {
-                        break;
+                    if let Some(i) = request {
+                        if tx.send((i, doc.draw(i))).is_err() {
+                            break;
+                        }
                     }
                 }
             }
@@ -79,6 +91,8 @@ pub struct Reader {
     match_text: String,
     search: Option<Search>,
     hits: Vec<Item>,
+    editing: Option<usize>,
+    subpage: (u64, u64),
     dirty: bool,
     write_at: Instant,
     restore: Option<f64>,
@@ -137,6 +151,32 @@ impl Reader {
                 .clamp(14., 44.)
         };
         ui.set_scale(scale as f32);
+        ui.set_can_search(kind != "cbz");
+        ui.set_fit_page(mode == 3 && state["nativeFit"] == true);
+        ui.set_paged(mode == 1 && state["nativePaged"] == true);
+        ui.set_notes(state["nativeNotes"] != false);
+        ui.set_typeface(state["nativeFont"].as_u64().unwrap_or(0).min(3) as i32);
+        ui.set_leading(
+            state["nativeLeading"]
+                .as_i64()
+                .unwrap_or_else(|| {
+                    (state["style"]["spacing"]
+                        .as_f64()
+                        .or_else(|| prefs["spacing"].as_f64())
+                        .unwrap_or(2.1)
+                        * 10.)
+                        .round() as i64
+                })
+                .clamp(13, 30) as i32,
+        );
+        ui.set_line_width(
+            state["nativeWidth"]
+                .as_u64()
+                .or_else(|| state["style"]["width"].as_u64())
+                .unwrap_or(850)
+                .clamp(500, 1200) as i32,
+        );
+        ui.set_memo("".into());
         ui.set_original(state["nativeOriginal"] == true);
         ui.set_sepia(
             state["nativeSepia"] == true
@@ -171,6 +211,8 @@ impl Reader {
             match_text: String::new(),
             search: None,
             hits: vec![],
+            editing: None,
+            subpage: (1, 1),
             dirty: false,
             write_at: Instant::now(),
             restore: None,
@@ -219,7 +261,7 @@ impl Reader {
         })
     }
     fn style(&self, ui: &App) -> Value {
-        json!({"size":ui.get_scale(),"light":ui.get_light(),"sepia":ui.get_sepia(),"original":ui.get_original()})
+        json!({"size":ui.get_scale(),"light":ui.get_light(),"sepia":ui.get_sepia(),"original":ui.get_original(),"font":ui.get_typeface(),"spacing":ui.get_leading() as f64/10.,"width":ui.get_line_width(),"paged":ui.get_paged(),"notes":ui.get_notes()})
     }
     pub fn apply_style(&mut self, ui: &App) -> Reply<()> {
         if let Some(view) = &self.view {
@@ -231,12 +273,26 @@ impl Reader {
         Ok(())
     }
     fn update_ui(&self, ui: &App) {
-        ui.set_position(
-            format!("{} {} از {}", self.unit(), fa(self.idx + 1), fa(self.total)).into(),
-        );
+        let position = if ui.get_paged() {
+            format!(
+                "بخش {} از {}   ·   صفحهٔ {} از {}",
+                fa(self.idx + 1),
+                fa(self.total),
+                fa(self.subpage.0),
+                fa(self.subpage.1)
+            )
+        } else {
+            format!("{} {} از {}", self.unit(), fa(self.idx + 1), fa(self.total))
+        };
+        ui.set_position(position.into());
+        let spacing = ui.get_leading();
+        ui.set_spacing_label(format!("{}٫{}", fa(spacing / 10), fa(spacing % 10)).into());
+        ui.set_width_label(fa(ui.get_line_width()).into());
         ui.set_fraction(((self.idx as f64 + self.ratio) / self.total as f64) as f32);
         ui.set_bookmarked(self.mark_here().is_some());
-        let label = if self.mode == 3 {
+        let label = if ui.get_fit_page() {
+            "تمام صفحه".to_string()
+        } else if self.mode == 3 {
             format!("{}٪", fa((ui.get_scale() * 100.).round() as i32))
         } else {
             fa(ui.get_scale() as i32)
@@ -261,7 +317,12 @@ impl Reader {
                     let i = m["index"].as_u64().unwrap_or(0) as usize;
                     Item {
                         key: j.to_string().into(),
-                        label: m["text"].as_str().unwrap_or("").into(),
+                        label: m["note"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| m["text"].as_str())
+                            .unwrap_or("")
+                            .into(),
                         selected: i == self.idx,
                         count: format!("{} {}", self.unit(), fa(i + 1)).into(),
                     }
@@ -274,6 +335,7 @@ impl Reader {
     }
     fn load(&mut self, ui: &App, db: &mut Library) -> Reply<()> {
         self.shown = false;
+        self.subpage = (1, 1);
         self.restore = None;
         self.created = Instant::now();
         self.update_ui(ui);
@@ -293,7 +355,7 @@ impl Reader {
             return view.send("display", &data);
         }
         if let Some(pages) = &self.pages {
-            pages.input.send(self.idx).map_err(err)?;
+            pages.input.send(PageJob::Draw(self.idx)).map_err(err)?;
             return Ok(());
         }
         let data = db
@@ -376,7 +438,8 @@ impl Reader {
         let cancel = stop.clone();
         let n = self.total;
         let book = self.epub.clone();
-        let txt = if book.is_none() {
+        let pdf = self.pages.as_ref().map(|worker| worker.input.clone());
+        let txt = if book.is_none() && pdf.is_none() {
             Some(
                 db.text_source(self.book["id"].as_str().unwrap_or(""))
                     .map_err(err)?,
@@ -395,6 +458,16 @@ impl Reader {
                         Ok(body) => epub::visible_text(&body),
                         Err(_) => continue,
                     }
+                } else if let Some(worker) = &pdf {
+                    // At most one extraction is queued. A page turn can interrupt a search.
+                    let (answer, reply) = mpsc::channel();
+                    if worker.send(PageJob::Extract(i, answer)).is_err() {
+                        break;
+                    }
+                    let Ok(text) = reply.recv() else {
+                        break;
+                    };
+                    text
                 } else if let Some(s) = &txt {
                     s.get(i).cloned().unwrap_or_default()
                 } else {
@@ -413,9 +486,20 @@ impl Reader {
     }
     pub fn action(&mut self, ui: &App, code: &str, arg: &str, db: &mut Library) -> Reply<String> {
         match code {
+            "prev" | "next" if ui.get_paged() => {
+                if self.shown {
+                    if let Some(view) = &self.view {
+                        view.send("turn", &json!(if code == "next" { 1 } else { -1 }))?;
+                    }
+                }
+            }
+            "edge-prev" if self.idx > 0 => self.jump(ui, db, self.idx - 1, 1., "", "")?,
+            "edge-next" if self.idx + 1 < self.total => {
+                self.jump(ui, db, self.idx + 1, 0., "", "")?
+            }
             "prev" if self.idx > 0 => self.jump(ui, db, self.idx - 1, 0., "", "")?,
             "next" if self.idx + 1 < self.total => self.jump(ui, db, self.idx + 1, 0., "", "")?,
-            "next" if self.shown => {
+            "next" | "edge-next" if self.shown => {
                 self.book["state"]["finished"] = json!(true);
                 self.persist(db)?;
                 return Ok("back".into());
@@ -461,7 +545,7 @@ impl Reader {
                     _ => self.jump(ui, db, index, 0., "", "")?,
                 }
             }
-            "find" if self.mode != 3 => {
+            "find" if ui.get_can_search() => {
                 self.start_search(ui, arg, db)?;
             }
             "bookmark" if self.shown => {
@@ -492,10 +576,70 @@ impl Reader {
                     view.send("quote", &Value::Null)?
                 }
             }
-            "scale" | "original" | "sepia" => {
+            "edit-note" => {
+                let index = arg.parse::<usize>().map_err(err)?;
+                let marks = self.marks();
+                let m = marks.get(index).ok_or("نشانک پیدا نشد.")?;
+                self.editing = Some(index);
+                ui.set_memo(m["note"].as_str().unwrap_or("").into());
+                ui.set_note_source(m["text"].as_str().unwrap_or("").into());
+                ui.set_panel("note".into());
+            }
+            "write-note" => {
+                let mut marks = self.marks();
+                let index = self.editing.ok_or("نشانک انتخاب نشده است.")?;
+                let m = marks.get_mut(index).ok_or("نشانک پیدا نشد.")?;
+                let memo = ui.get_memo();
+                if memo.chars().count() > 2000 {
+                    return Err("حداکثر طول یادداشت ۲۰۰۰ حرف است.".into());
+                }
+                if memo.trim().is_empty() {
+                    if let Some(object) = m.as_object_mut() {
+                        object.remove("note");
+                    }
+                } else {
+                    m["note"] = json!(memo.trim());
+                }
+                self.editing = None;
+                ui.set_panel("marks".into());
+                self.marks_changed(ui, db, marks)?;
+                return Ok("یادداشت ذخیره شد.".into());
+            }
+            "paged" | "font" | "spacing" | "width" | "notes" | "fit" | "scale" | "original"
+            | "sepia" => {
+                let step = arg.parse::<i32>().unwrap_or(1).clamp(-1, 1);
+                match code {
+                    "fit" => {
+                        ui.set_fit_page(!ui.get_fit_page());
+                        self.book["state"]["nativeFit"] = json!(ui.get_fit_page());
+                    }
+                    "paged" => {
+                        ui.set_paged(!ui.get_paged());
+                        self.book["state"]["nativePaged"] = json!(ui.get_paged());
+                    }
+                    "notes" => {
+                        ui.set_notes(!ui.get_notes());
+                        self.book["state"]["nativeNotes"] = json!(ui.get_notes());
+                    }
+                    "font" => {
+                        ui.set_typeface((ui.get_typeface() + 1) % 4);
+                        self.book["state"]["nativeFont"] = json!(ui.get_typeface());
+                    }
+                    "spacing" => {
+                        ui.set_leading((ui.get_leading() + step).clamp(13, 30));
+                        self.book["state"]["nativeLeading"] = json!(ui.get_leading());
+                    }
+                    "width" => {
+                        ui.set_line_width((ui.get_line_width() + 50 * step).clamp(500, 1200));
+                        self.book["state"]["nativeWidth"] = json!(ui.get_line_width());
+                    }
+                    _ => {}
+                }
                 if code == "scale" {
                     let delta = arg.parse::<f32>().unwrap_or(1.);
                     if self.mode == 3 {
+                        ui.set_fit_page(false);
+                        self.book["state"]["nativeFit"] = json!(false);
                         ui.set_scale((ui.get_scale() + delta * 0.1).clamp(0.5, 2.));
                         self.book["state"]["nativeZoom"] = json!(ui.get_scale());
                     } else {
@@ -531,7 +675,18 @@ impl Reader {
                 self.shown = true;
                 self.persist(db)?
             }
-            "scroll" if active && self.shown => self.moved(ui, e["ratio"].as_f64().unwrap_or(0.)),
+            "scroll" if active && self.shown => {
+                self.subpage = (
+                    e["current"].as_u64().unwrap_or(1),
+                    e["pages"].as_u64().unwrap_or(1),
+                );
+                self.moved(ui, e["ratio"].as_f64().unwrap_or(0.))
+            }
+            "edge" if active && self.shown && ui.get_paged() => match e["delta"].as_i64() {
+                Some(1) => return self.action(ui, "edge-next", "", db),
+                Some(-1) => return self.action(ui, "edge-prev", "", db),
+                _ => {}
+            },
             "empty" => return Ok("ابتدا متن را با ماوس انتخاب کنید.".into()),
             "quote" if active && self.shown => {
                 if let (Some(text), Some(at), Some(len)) =
@@ -627,7 +782,7 @@ impl Reader {
             }
             if done {
                 self.search = None;
-                return Ok(format!("{} بخش مطابق", fa(self.hits.len())));
+                return Ok(format!("{} {} مطابق", fa(self.hits.len()), self.unit()));
             }
         }
         Ok(String::new())

@@ -15,7 +15,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-slint::slint! {export {App, Card, Item} from "../ui/main.slint";}
+slint::slint! {export {App, Card, Item, Bar} from "../ui/main.slint";}
 type Reply<T> = Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -83,55 +83,89 @@ fn run() -> Reply<()> {
         .try_lock()
         .map_err(|_| "کتابخانه در پنجرهٔ دیگری باز است یا امکان قفل کردن آن وجود ندارد.")?;
     let store = dir.clone();
-    let boot = std::thread::spawn(move || startup(store));
+    let mut boot = Some(std::thread::spawn(move || startup(store)));
     let ui = App::new().map_err(err)?;
-    let (db, data) = boot.join().map_err(|_| "راه‌اندازی کتابخانه ممکن نشد.")??;
-    let mut app = Desktop::new(&ui, dir, db, data);
-    app.list(&ui);
-    let state = Rc::new(RefCell::new(app));
+    ui.set_busy(true);
+    ui.set_heading("کتابخانهٔ من".into());
+    let state = Rc::new(RefCell::new(None::<Desktop>));
     let weak = ui.as_weak();
     let handler = Rc::clone(&state);
     ui.on_action(move |code, arg| {
         let Some(window) = weak.upgrade() else { return };
-        let Ok(mut s) = handler.try_borrow_mut() else {
+        let Ok(mut slot) = handler.try_borrow_mut() else {
             return;
         };
+        let Some(s) = slot.as_mut() else { return };
         if let Err(msg) = s.action(&window, code.as_str(), arg.as_str()) {
             s.message(&window, msg)
         }
     });
-    let clock = Timer::default();
-    let weak = ui.as_weak();
-    let updater = Rc::clone(&state);
-    clock.start(TimerMode::Repeated, Duration::from_millis(36), move || {
-        let Some(window) = weak.upgrade() else { return };
-        let Ok(mut s) = updater.try_borrow_mut() else {
-            return;
-        };
-        if let Err(msg) = s.poll(&window) {
-            s.message(&window, msg)
-        }
-    });
-    ui.show().map_err(err)?;
-    ui.set_timing(
-        format!(
-            "آماده شدن مدل و پنجره   {} میلی‌ثانیه",
-            fa(begun.elapsed().as_millis())
-        )
-        .into(),
-    );
-    let paths: Vec<_> = std::env::args_os()
+    let mut paths: Vec<_> = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .filter(|p| p.is_file())
         .collect();
-    if !paths.is_empty() {
-        state.borrow_mut().import(&ui, paths)
-    }
+
+    // The native event loop is free to paint and resize during a slow catalog
+    // load. Never join a worker until the OS reports that it has finished.
+    ui.show().map_err(err)?;
+    let window_ms = begun.elapsed().as_millis();
+    let mut tick = move |window: &App, slot: &mut Option<Desktop>| -> Reply<()> {
+        if let Some(s) = slot.as_mut() {
+            return s.poll(window);
+        }
+        if !boot
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+        {
+            return Ok(());
+        }
+        let (db, data) = boot
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| "راه‌اندازی کتابخانه ممکن نشد.")??;
+        let mut s = Desktop::new(window, dir.clone(), db, data);
+        s.list(window);
+        window.set_busy(false);
+        window.set_timing(
+            format!(
+                "پنجره {}   ·   فهرست {} میلی‌ثانیه",
+                fa(window_ms),
+                fa(begun.elapsed().as_millis())
+            )
+            .into(),
+        );
+        if !paths.is_empty() {
+            s.import(window, std::mem::take(&mut paths));
+        }
+        *slot = Some(s);
+        Ok(())
+    };
+    tick(&ui, &mut state.borrow_mut())?;
+    let clock = Timer::default();
+    let weak = ui.as_weak();
+    let updater = Rc::clone(&state);
+    clock.start(TimerMode::Repeated, Duration::from_millis(30), move || {
+        let Some(window) = weak.upgrade() else { return };
+        let Ok(mut slot) = updater.try_borrow_mut() else {
+            return;
+        };
+        if let Err(msg) = tick(&window, &mut slot) {
+            if let Some(s) = slot.as_mut() {
+                s.message(&window, msg)
+            } else {
+                startup_error(&msg);
+                let _ = slint::quit_event_loop();
+            }
+        }
+    });
     slint::run_event_loop().map_err(err)?;
     clock.stop();
-    let result = state.borrow_mut().leave(&ui);
-    result
+    if let Some(s) = state.borrow_mut().as_mut() {
+        s.leave(&ui)?;
+    }
+    Ok(())
 }
 fn main() {
     if let Err(e) = run() {

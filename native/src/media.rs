@@ -40,7 +40,7 @@ impl Bitmap {
         reader.limits(limits);
         let image = reader.decode().map_err(|e| e.to_string())?;
         let img = if thumb {
-            image.thumbnail(340, 480)
+            image.thumbnail(252, 360)
         } else {
             image.thumbnail(2400, 6200)
         }
@@ -71,6 +71,10 @@ pub struct Pdf {
     destroy: Call,
     open_page: unsafe extern "system" fn(Ptr, i32) -> Ptr,
     close_page: Close,
+    text_open: unsafe extern "system" fn(Ptr) -> Ptr,
+    text_count: unsafe extern "system" fn(Ptr) -> i32,
+    text_char: unsafe extern "system" fn(Ptr, i32) -> u32,
+    text_close: Close,
     width: Dimension,
     height: Dimension,
     alloc: Make,
@@ -116,6 +120,16 @@ impl Pdf {
             let alloc = fun!(b"FPDFBitmap_CreateEx", Make);
             let free = fun!(b"FPDFBitmap_Destroy", Close);
             let render = fun!(b"FPDF_RenderPageBitmap", Render);
+            let text_open = fun!(b"FPDFText_LoadPage", unsafe extern "system" fn(Ptr) -> Ptr);
+            let text_count = fun!(
+                b"FPDFText_CountChars",
+                unsafe extern "system" fn(Ptr) -> i32
+            );
+            let text_char = fun!(
+                b"FPDFText_GetUnicode",
+                unsafe extern "system" fn(Ptr, i32) -> u32
+            );
+            let text_close = fun!(b"FPDFText_ClosePage", Close);
             init();
             let doc = load(data.as_ptr(), data.len(), pass.as_ptr());
             if doc.is_null() {
@@ -143,6 +157,10 @@ impl Pdf {
                 destroy,
                 open_page,
                 close_page,
+                text_open,
+                text_count,
+                text_char,
+                text_close,
                 width,
                 height,
                 alloc,
@@ -151,6 +169,33 @@ impl Pdf {
                 count: n as usize,
             })
         }
+    }
+    pub fn text(&self, num: usize) -> String {
+        if num >= self.count {
+            return String::new();
+        }
+        let mut content = String::new();
+        // The text handle is borrowed from the page and must be closed first.
+        unsafe {
+            let page = (self.open_page)(self.doc, num as i32);
+            if page.is_null() {
+                return content;
+            }
+            let text = (self.text_open)(page);
+            if !text.is_null() {
+                let n = (self.text_count)(text).clamp(0, 300_000);
+                for i in 0..n {
+                    if let Some(c) =
+                        char::from_u32((self.text_char)(text, i)).filter(|c| *c != '\0')
+                    {
+                        content.push(c)
+                    }
+                }
+                (self.text_close)(text);
+            }
+            (self.close_page)(page);
+        }
+        content
     }
     pub fn draw(&self, num: usize) -> Result<Bitmap, String> {
         if num >= self.count {

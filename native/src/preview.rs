@@ -31,7 +31,16 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     backend::set_platform(Box::new(Test(window.clone()))).map_err(err)?;
     let ui = App::new().map_err(err)?;
-    let (db, data) = startup(dir.clone())?;
+    let (db, mut data) = startup(dir.clone())?;
+    let week = super::platform::week();
+    assert_eq!(week[1].0, "Thu Feb 29 2024");
+    for (i, minutes) in [18, 23, 11, 37, 7, 19, 25].iter().enumerate() {
+        data["prefs"]["history"][&week[i].0] = serde_json::json!(minutes * 60);
+    }
+    data["prefs"]["date"] = serde_json::json!(week[0].0);
+    data["prefs"]["seconds"] = serde_json::json!(18 * 60);
+    data["prefs"]["lifetime"] = serde_json::json!(140 * 60);
+
     let mut app = Desktop::new(&ui, dir.clone(), db, data);
     app.list(&ui);
     window.set_size(PhysicalSize::new(1240, 800));
@@ -70,6 +79,12 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
         ]
     );
     println!("PASS pointer hit tests for import, theme, open and favorite");
+    app.action(&ui, "stats", "")?;
+    assert_eq!(ui.get_week().row_count(), 7);
+    assert_eq!(ui.get_week().row_data(1).unwrap().minutes.as_str(), "۲۳");
+    assert!(ui.get_week().row_data(1).unwrap().reached);
+    render(&window, out.join("stats.png"), 1240, 800)?;
+    app.action(&ui, "dismiss", "")?;
     app.action(&ui, "more", &id)?;
     render(&window, out.join("actions.png"), 1240, 800)?;
     app.action(&ui, "dismiss", "")?;
@@ -86,12 +101,23 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
     app.action(&ui, "newgroup", "داستان")?;
     app.action(&ui, "filter", "g:داستان")?;
     assert_eq!(ui.get_cards().row_count(), 1);
+    app.action(&ui, "editgroup", "")?;
+    assert!(app.action(&ui, "renamegroup", " ").is_err());
+    app.action(&ui, "renamegroup", "داستان کوتاه")?;
+    assert_eq!(ui.get_cards().row_count(), 1);
+    assert_eq!(ui.get_heading().as_str(), "داستان کوتاه");
     app.action(&ui, "trash", &id)?;
     assert_eq!(ui.get_cards().row_count(), 0);
     app.action(&ui, "filter", "trash")?;
     app.action(&ui, "trash", &id)?;
-    app.action(&ui, "filter", "all")?;
+    app.action(&ui, "filter", "g:داستان کوتاه")?;
+    assert_eq!(ui.get_cards().row_count(), 1);
+    app.action(&ui, "editgroup", "")?;
+    ui.set_modal("drop-group".into());
+    app.action(&ui, "dropgroup", "")?;
+    assert_eq!(ui.get_groups().row_count(), 0);
     assert_eq!(ui.get_cards().row_count(), 5);
+    println!("PASS seven-day statistics, leap day, group rename and safe removal");
     let details = library::command(&mut app.db, serde_json::json!({"op":"details","id":id}))?;
     let container = epub::Epub::open(&dir.join(format!("{id}.book")), &details)?;
     assert!(container.page(0)?["html"].as_str().unwrap().len() > 10);
@@ -114,6 +140,17 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
     window.set_size(PhysicalSize::new(900, 625));
     render(&window, out.join("compact.png"), 900, 625)?;
     app.action(&ui, "theme", "")?;
+    window.set_size(PhysicalSize::new(1240, 800));
+    ui.set_mode(1);
+    ui.set_panel("style".into());
+    ui.set_paged(true);
+    ui.set_notes(true);
+    ui.set_spacing_label("۲٫۱".into());
+    ui.set_width_label("۸۵۰".into());
+    ui.set_size_label("۲۲".into());
+    render(&window, out.join("epub-controls.png"), 1240, 800)?;
+    ui.set_panel("".into());
+    ui.set_mode(0);
     let input = dir.join("آزمایش مطالعه.txt");
     std::fs::write(&input,"در کنار دریاچه، روشنایی ماه روی آب می‌درخشید. صدای پارو از دور می‌آمد و خانه هنوز روشن بود.\n\n".repeat(210)).map_err(err)?;
     app.import(&ui, vec![input]);
@@ -141,6 +178,18 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
     app.action(&ui, "scroll", "")?;
     let saved = ui.get_fraction();
     app.action(&ui, "bookmark", "")?;
+    app.action(&ui, "panel", "marks")?;
+    app.action(&ui, "edit-note", "0")?;
+    ui.set_memo("بعداً این بخش را دوباره بخوانم.".into());
+    render(&window, out.join("note.png"), 1240, 800)?;
+    app.action(&ui, "write-note", "")?;
+    assert_eq!(ui.get_panel().as_str(), "marks");
+    assert_eq!(
+        ui.get_entries().row_data(0).unwrap().label.as_str(),
+        "بعداً این بخش را دوباره بخوانم."
+    );
+    app.action(&ui, "width", "-1")?;
+    app.action(&ui, "font", "")?;
     app.action(&ui, "panel", "find")?;
     app.action(&ui, "find", "دریاچه")?;
     for _ in 0..100 {
@@ -158,6 +207,12 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
     app.poll(&ui)?;
     assert!(ui.get_scroll_y() < 0.);
     assert_eq!(ui.get_scale(), 24.);
+    assert_eq!(ui.get_line_width(), 800);
+    assert_eq!(ui.get_typeface(), 1);
+    app.action(&ui, "panel", "marks")?;
+    app.action(&ui, "edit-note", "0")?;
+    assert_eq!(ui.get_memo().as_str(), "بعداً این بخش را دوباره بخوانم.");
+    println!("PASS note and per-book settings after re-open");
     app.action(&ui, "back", "")?;
     if let Some(p) = std::env::var_os("NF_TEST_PDF") {
         app.import(&ui, vec![PathBuf::from(p)]);
@@ -173,7 +228,29 @@ pub fn test(dir: PathBuf, out: PathBuf) -> Reply<()> {
             std::thread::sleep(Duration::from_millis(25))
         }
         assert!(ui.get_sheet().size().width > 10);
+        app.action(&ui, "fit", "")?;
+        app.action(&ui, "panel", "find")?;
+        ui.set_needle("PDF sample".into());
+        app.action(&ui, "find", "PDF sample")?;
+        for _ in 0..150 {
+            app.poll(&ui)?;
+            if ui.get_entries().row_count() >= 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20))
+        }
+        assert_eq!(ui.get_entries().row_count(), 2);
+        assert!(ui.get_fit_page());
+        assert!(ui.get_body_height() <= ui.get_page_height() + 1.);
+        ui.set_status("".into());
         render(&window, out.join("native-pdf.png"), 1240, 800)?;
+        app.action(&ui, "entry", "1")?;
+        for _ in 0..20 {
+            app.poll(&ui)?;
+            std::thread::sleep(Duration::from_millis(20))
+        }
+        assert!(ui.get_position().as_str().contains("صفحه ۲"));
+        println!("PASS searchable PDF, fit-page and jump to result");
         app.action(&ui, "back", "")?;
     }
     if let Some(p) = std::env::var_os("NF_TEST_LOCKED_PDF") {

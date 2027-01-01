@@ -1,8 +1,9 @@
-import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { ScrollView, AboutSlint, TextEdit } from "std-widgets.slint";
 import "../assets/Vazirmatn-Regular.ttf";
 import "../assets/Vazirmatn-Bold.ttf";
 
 export struct Card { key: string, name: string, author: string, kind: string, cover: image, has-cover: bool, progress: int, fav: bool, details: string, started: bool }
+export struct Bar { label: string, minutes: string, ratio: float, reached: bool }
 export struct Item { key: string, label: string, count: string, selected: bool }
 
 global Paint {
@@ -98,6 +99,17 @@ component Tile inherits Rectangle {
     Action { x: 0; y: root.high + 13px; width: 29px; height: 30px; fill: Paint.page; fg: Paint.muted; glyph: @image-url("../assets/icons/ellipsis.svg"); hint: "گزینه‌های کتاب"; hit => {root.hit("more");} }
 }
 
+component Step inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <bool> disabled;
+    callback change(string);
+    width: 243px; height: 40px;
+    Action { x: 0; y: 2px; width: 36px; height: 36px; disabled: root.disabled; glyph: @image-url("../assets/icons/minus.svg"); hint: "کاهش " + root.title; hit => {root.change("-1");} }
+    Label { x: 36px; y: 0; height: 40px; width: 76px; horizontal-alignment: center; font-size: 13px; text: root.value; color: Paint.tint; }
+    Action { x: 112px; y: 2px; width: 36px; height: 36px; disabled: root.disabled; glyph: @image-url("../assets/icons/plus.svg"); hint: "افزایش " + root.title; hit => {root.change("1");} }
+    Label { x: 150px; y: 0; height: 40px; width: 93px; text: root.title; font-size: 14px; }
+}
 export component App inherits Window {
     title: "NovelFa Native  •  ناول‌فا";
     icon: @image-url("../assets/AppLogo.png");
@@ -112,6 +124,8 @@ export component App inherits Window {
     in property <[Item]> menu;
     in property <[Item]> entries;
     in property <[Item]> groups;
+    in property <bool> group-selected;
+    in property <[Bar]> week;
     in property <string> section: "all";
     in property <string> heading;
     in property <string> count;
@@ -138,6 +152,18 @@ export component App inherits Window {
     in property <image> sheet;
     in property <float> scale: 1;
     in property <bool> original;
+    in property <bool> can-search;
+    in property <bool> fit-page;
+    in property <bool> paged;
+    in property <bool> notes;
+    in property <int> typeface;
+    in property <int> leading;
+    in property <int> line-width: 850;
+    in property <string> spacing-label;
+    in property <string> width-label;
+    in property <string> note-source;
+    in-out property <string> memo;
+    private property <length> sheet-width: root.fit-page ? min(root.page-width,root.page-height * root.sheet.width / max(1,root.sheet.height)) : root.page-width * root.scale;
     in property <bool> sepia;
     in property <bool> bookmarked;
     in-out property <string> needle;
@@ -162,7 +188,7 @@ export component App inherits Window {
             Rectangle { x: 0; width: 1px; background: Paint.line; }
             Image { x: parent.width - 63px; y: 22px; source: @image-url("../assets/AppLogo.png"); width: 42px; height: 42px; }
             Label { x: 14px; width: parent.width - 88px; y: 10px; height: 43px; font-size: 22px; font-weight: 700; text: "ناول‌فا"; }
-            Label { x: 14px; width: parent.width - 88px; y: 48px; height: 22px; color: Paint.tint; text: "Native    /    0.3"; font-size: 12px; }
+            Label { x: 14px; width: parent.width - 88px; y: 48px; height: 22px; color: Paint.tint; text: "Native    /    0.4"; font-size: 12px; }
             ScrollView {
                 y: 87px; width: root.side; height: root.height - 280px; viewport-height: 42px * root.menu.length + 64px + 41px * root.groups.length; viewport-width: root.side;
                 for row[i] in root.menu: Row {
@@ -211,7 +237,8 @@ export component App inherits Window {
             }
             Rectangle {
                 x: root.pad; y: root.banner; width: root.body-w; height: 79px;
-                Label { x: 182px; width: parent.width - 182px; height: parent.height; text: root.count; font-weight: 700; font-size: 18px; }
+                if root.group-selected: Action { x: 160px; y: 21px; width: 140px; height: 37px; label: "ویرایش مجموعه"; glyph: @image-url("../assets/icons/pen-line.svg"); hit => {root.action("editgroup","");} }
+                Label { x: root.group-selected ? 310px : 182px; width: parent.width - self.x; height: parent.height; text: root.count; font-weight: 700; font-size: 18px; }
                 Action { x: 0; y: 21px; width: 149px; height: 37px; label: root.sort-label; glyph: @image-url("../assets/icons/arrow-down-wide-narrow.svg"); fill: Paint.panel; fg: Paint.muted; hit => {root.action("sort","");} }
             }
             for b[i] in root.cards: Tile {
@@ -230,7 +257,7 @@ export component App inherits Window {
         Action { x: parent.width - 144px; y: 11px; width: 126px; label: "کتابخانه"; glyph: @image-url("../assets/icons/arrow-right.svg"); hit => {root.action("back","");} }
         Label { x: 344px; width: parent.width - 511px; height: parent.height; text: root.book-name; font-weight: 700; }
         Action { x: 18px; y: 11px; selected: root.panel == "toc"; glyph: @image-url("../assets/icons/list.svg"); hint: "فهرست"; hit => {root.action("panel","toc");} }
-        Action { x: 65px; y: 11px; selected: root.panel == "find"; glyph: @image-url("../assets/icons/search.svg"); hint: "جست‌وجو"; disabled: root.mode == 3; hit => {root.action("panel","find");} }
+        Action { x: 65px; y: 11px; selected: root.panel == "find"; glyph: @image-url("../assets/icons/search.svg"); hint: "جست‌وجو"; disabled: !root.can-search; hit => {root.action("panel","find");} }
         Action { x: 112px; y: 11px; selected: root.bookmarked; glyph: @image-url("../assets/icons/bookmark.svg"); hint: "ثبت نشانک"; hit => {root.action("bookmark","");} }
         Action { x: 159px; y: 11px; selected: root.panel == "marks"; glyph: @image-url("../assets/icons/sticky-note.svg"); hint: "نشانک‌ها"; hit => {root.action("panel","marks");} }
         Action { x: 206px; y: 11px; selected: root.panel == "style"; glyph: @image-url("../assets/icons/settings-2.svg"); hint: "تنظیمات مطالعه"; hit => {root.action("panel","style");} }
@@ -240,21 +267,36 @@ export component App inherits Window {
         x: root.page-width; y: 64px; width: 285px; height: root.page-height; background: Paint.panel;
         Rectangle { y: 0; height: 1px; background: Paint.line; }
         Label { x: 55px; width: 209px; y: 15px; height: 36px; font-size: 17px; font-weight: 700;
-            text: root.panel == "toc" ? "فهرست" : root.panel == "style" ? "تنظیمات مطالعه" : root.panel == "find" ? "جست‌وجو در کتاب" : "نشانک‌ها و نقل‌قول‌ها"; }
+            text: root.panel == "toc" ? "فهرست" : root.panel == "style" ? "تنظیمات مطالعه" : root.panel == "find" ? "جست‌وجو در کتاب" : root.panel == "note" ? "یادداشت" : "نشانک‌ها و نقل‌قول‌ها"; }
         Action { x: 16px; y: 15px; width: 32px; height: 32px; hint: "بستن"; glyph: @image-url("../assets/icons/x.svg"); hit => {root.action("panel","");} }
-        if root.panel == "style": Rectangle {
-            y: 77px; x: 21px; width: 243px;
-            Label { y: 0; width: parent.width; height: 32px; text: root.mode == 3 ? "بزرگ‌نمایی" : "اندازهٔ متن"; }
-            Action { x: 0; y: 44px; glyph: @image-url("../assets/icons/minus.svg"); hint: "کوچک‌تر"; hit => {root.action("scale","-1");} }
-            Label { x: 45px; y: 44px; height: 40px; width: 153px; horizontal-alignment: center; text: root.size-label; }
-            Action { x: 203px; y: 44px; glyph: @image-url("../assets/icons/plus.svg"); hint: "بزرگ‌تر"; hit => {root.action("scale","1");} }
-            if root.mode != 3: Action { y: 106px; width: parent.width; selected: root.sepia; label: "صفحهٔ کاغذی"; hit => {root.action("sepia","");} }
-            if root.mode == 1: Action { y: 160px; width: parent.width; selected: root.original; label: "قالب و قلم اصلی کتاب"; hit => {root.action("original","");} }
-            Action { y: 216px; width: parent.width; label: root.light ? "حالت تیره" : "حالت روشن"; glyph: root.light ? @image-url("../assets/icons/moon.svg") : @image-url("../assets/icons/sun.svg"); hit => {root.action("theme","");} }
-            if root.mode == 1: Label { y: 275px; width: parent.width; height: 80px; wrap: word-wrap; font-size: 13px; color: Paint.muted; text: "برای هایلایت، متن را با ماوس انتخاب کنید و «ثبت» را در نوار بالا بزنید."; }
+        if root.panel == "style": ScrollView {
+            y: 68px; x: 0; width: 285px; height: root.page-height - 68px;
+            viewport-width: 285px; viewport-height: root.mode == 1 ? 564px : root.mode == 2 ? 302px : 206px;
+            Step { x: 20px; y: 2px; title: root.mode == 3 ? "بزرگ‌نمایی" : "اندازهٔ متن"; value: root.size-label; change(s) => {root.action("scale",s);} }
+            if root.mode == 3: Action { x: 20px; y: 56px; width: 243px; selected: root.fit-page; label: root.fit-page ? "نمایش به عرض پنجره" : "نمایش کامل صفحه"; hit => {root.action("fit","");} }
+            if root.mode != 3: Action { x: 20px; y: 56px; width: 243px; label: root.typeface == 0 ? "قلم  ·  وزیرمتن" : root.typeface == 1 ? "Tahoma" : root.typeface == 2 ? "Segoe UI" : "Times New Roman"; disabled: root.original && root.mode == 1; glyph: @image-url("../assets/icons/text-cursor.svg"); hit => {root.action("font","");} }
+            if root.mode != 3: Step { x: 20px; y: 110px; title: "عرض متن"; value: root.width-label; change(s) => {root.action("width",s);} }
+            if root.mode == 1: Step { x: 20px; y: 164px; title: "فاصلهٔ خطوط"; value: root.spacing-label; disabled: root.original; change(s) => {root.action("spacing",s);} }
+            if root.mode == 1: Rectangle {
+                x: 20px; y: 218px; width: 243px; height: 42px; border-radius: 10px; background: Paint.raised;
+                Action { x: 3px; y: 3px; width: 117px; height: 36px; label: "صفحه‌ای"; primary: root.paged; hit => {if !root.paged {root.action("paged","");}} }
+                Action { x: 123px; y: 3px; width: 117px; height: 36px; label: "اسکرول"; primary: !root.paged; hit => {if root.paged {root.action("paged","");}} }
+            }
+            if root.mode == 1: Action { x: 20px; y: 272px; width: 243px; selected: root.original; label: "قالب و قلم اصلی کتاب"; hit => {root.action("original","");} }
+            if root.mode == 1: Action { x: 20px; y: 326px; width: 243px; selected: root.notes; label: "نمایش پاورقی در کادر"; hit => {root.action("notes","");} }
+            if root.mode != 3: Action { x: 20px; y: root.mode == 1 ? 380px : 164px; width: 243px; selected: root.sepia; label: "صفحهٔ کاغذی"; hit => {root.action("sepia","");} }
+            Action { x: 20px; y: root.mode == 1 ? 434px : root.mode == 2 ? 218px : 110px; width: 243px; label: root.light ? "حالت تیره" : "حالت روشن"; glyph: root.light ? @image-url("../assets/icons/moon.svg") : @image-url("../assets/icons/sun.svg"); hit => {root.action("theme","");} }
+            if root.mode == 1: Label { x: 20px; y: 484px; width: 243px; height: 65px; wrap: word-wrap; font-size: 13px; color: Paint.muted; text: "برای هایلایت، متن را با ماوس انتخاب کنید و «ثبت» را در نوار بالا بزنید."; }
+        }
+        if root.panel == "note": Rectangle {
+            x: 18px; y: 66px; width: 249px; height: root.page-height - 86px;
+            Label {y: 2px; height: 62px; width: parent.width; wrap: word-wrap; text: root.note-source; color: Paint.muted; font-size: 13px;}
+            TextEdit {x: 0; y: 76px; width: parent.width; height: parent.height - 140px; text <=> root.memo; wrap: word-wrap; font-family: "Vazirmatn"; font-size: 16px; horizontal-alignment: right; placeholder-text: "یادداشت خود را بنویسید…"; }
+            Action {x: 0; y: parent.height - 43px; width: 83px; label: "انصراف"; hit => {root.action("panel","marks");}}
+            Action {x: 91px; y: parent.height - 43px; width: 158px; label: "ذخیرهٔ یادداشت"; primary: true; hit => {root.action("write-note","");}}
         }
         if root.panel == "find": Field { x: 17px; y: 66px; width: 252px; hint: "متن را بنویسید و Enter بزنید"; value <=> root.needle; enter(s) => {root.action("find",s);} }
-        if root.panel != "style": ScrollView {
+        if root.panel != "style" && root.panel != "note": ScrollView {
             x: 0; y: root.panel == "find" ? 124px : 66px;
             width: 285px; height: parent.height - self.y;
             viewport-width: 285px; viewport-height: root.entries.length * 58px;
@@ -262,8 +304,9 @@ export component App inherits Window {
                 x: 14px; y: i * 58px; width: 254px; height: 55px; border-radius: 9px;
                 background: e.selected ? Paint.active : go.has-hover ? Paint.raised : transparent;
                 Label { x: 8px; y: 0; height: 25px; width: 235px; color: Paint.tint; font-size: 12px; text: e.count; }
-                Label { x: root.panel == "marks" ? 35px : 9px; y: 23px; height: 28px; width: parent.width - self.x - 10px; text: e.label; font-size: 14px; }
+                Label { x: root.panel == "marks" ? 69px : 9px; y: 23px; height: 28px; width: parent.width - self.x - 10px; text: e.label; font-size: 14px; }
                 go := TouchArea { mouse-cursor: pointer; clicked => {root.action("entry",e.key);} }
+                if root.panel == "marks": Action { x: 37px; y: 15px; width: 28px; height: 28px; glyph: @image-url("../assets/icons/pen-line.svg"); hint: "ویرایش یادداشت"; hit => {root.action("edit-note",e.key);} }
                 if root.panel == "marks": Action { x: 4px; y: 15px; width: 28px; height: 28px; glyph: @image-url("../assets/icons/trash-2.svg"); hint: "حذف"; hit => {root.action("unmark",e.key);} }
             }
             if root.entries.length == 0: Label { x: 18px; width: 244px; height: 49px; color: Paint.muted; text: root.panel == "find" ? "جست‌وجو در همهٔ بخش‌ها" : "هنوز موردی ثبت نشده"; }
@@ -276,19 +319,20 @@ export component App inherits Window {
         background: root.sepia && root.mode == 2 ? #f5e9ce : Paint.page;
         ScrollView {
             height: root.page-height; width: root.page-width;
-            viewport-width: root.mode == 3 ? max(root.page-width,root.page-width * root.scale) : root.page-width;
+            viewport-width: root.mode == 3 ? max(root.page-width,root.sheet-width) : root.page-width;
             viewport-height: max(root.body-height,root.page-height);
             viewport-y <=> root.scroll-y;
             scrolled => {root.action("scroll","");}
             page-copy := Text {
                 visible: root.mode == 2;
-                x: (root.page-width - self.width)/2; y: 38px; width: min(850px,root.page-width - 86px);
+                x: (root.page-width - self.width)/2; y: 38px; width: min(root.line-width * 1px,root.page-width - 86px);
+                font-family: root.typeface == 0 ? "Vazirmatn" : root.typeface == 1 ? "Tahoma" : root.typeface == 2 ? "Segoe UI" : "Times New Roman";
                 font-size: root.scale * 1px; wrap: word-wrap; horizontal-alignment: right;
                 text: root.page-text; color: root.sepia ? #43321c : Paint.ink;
             }
             bitmap := Image {
                 visible: root.mode == 3;
-                x: max(0px,(root.page-width - self.width)/2); y: 0; width: root.page-width * root.scale; height: self.width * self.source.height / max(self.source.width,1); source: root.sheet;
+                x: max(0px,(root.page-width - self.width)/2); y: max(0px,(root.page-height - self.height)/2); width: root.sheet-width; height: self.width * self.source.height / max(self.source.width,1); source: root.sheet;
             }
         }
     }
@@ -296,9 +340,9 @@ export component App inherits Window {
         y: root.height - 60px; height: 60px; background: Paint.panel;
         Action { x: 18px; y: 10px; width: 124px; glyph: @image-url("../assets/icons/chevron-left.svg"); label: "بعدی"; hit => {root.action("next","");} }
         Action { x: root.width - 142px; y: 10px; width: 124px; glyph: @image-url("../assets/icons/chevron-right.svg"); label: "قبلی"; hit => {root.action("prev","");} }
-        Label { x: 167px; height: 60px; width: 169px; text: root.position; horizontal-alignment: center; color: Paint.muted; font-size: 14px; }
-        Meter { x: 353px; width: root.width - 528px; y: 28px; fraction: root.fraction; }
-        TouchArea { x: 353px; width: root.width - 528px; height: 58px; mouse-cursor: pointer; clicked => {root.action("seek", round(10000 * (1 - self.mouse-x / self.width)));} }
+        Label { x: 146px; height: 60px; width: 248px; text: root.position; horizontal-alignment: center; color: Paint.muted; font-size: 14px; }
+        Meter { x: 402px; width: root.width - 570px; y: 28px; fraction: root.fraction; }
+        TouchArea { x: 402px; width: root.width - 570px; height: 58px; mouse-cursor: pointer; clicked => {root.action("seek", round(10000 * (1 - self.mouse-x / self.width)));} }
     }
     if root.modal != "": Rectangle {
         background: #080613ae;
@@ -308,7 +352,7 @@ export component App inherits Window {
             background: Paint.panel; border-radius: 18px; border-width: 1px; border-color: Paint.line;
             TouchArea {}
             Label { x: 70px; y: 16px; height: 45px; width: 350px; font-size: 20px; font-weight: 700;
-                text: root.modal == "more" ? root.selected-title : root.modal == "stats" ? "گزارش مطالعه" : root.modal == "settings" ? "تنظیمات و پشتیبان" : root.modal == "password" ? "ورود رمز PDF" : root.modal == "group" ? "مجموعه‌ها" : root.modal == "about" ? "دربارهٔ ناول‌فا" : "پیام برنامه"; }
+                text: root.modal == "change-group" || root.modal == "drop-group" ? "ویرایش مجموعه" : root.modal == "more" ? root.selected-title : root.modal == "stats" ? "گزارش مطالعه" : root.modal == "settings" ? "تنظیمات و پشتیبان" : root.modal == "password" ? "ورود رمز PDF" : root.modal == "group" ? "مجموعه‌ها" : root.modal == "about" ? "دربارهٔ ناول‌فا" : "پیام برنامه"; }
             Action { x: 20px; y: 22px; width: 33px; height: 33px; glyph: @image-url("../assets/icons/x.svg"); hint: "بستن"; hit => {root.action("dismiss","");} }
             if root.modal == "more": Rectangle {
                 x: 25px; width: 400px; y: 84px; height: 320px;
@@ -333,7 +377,7 @@ export component App inherits Window {
                 Action { width: 400px; y: 154px; label: "باز کردن"; primary: true; hit => {root.action("unlock",root.password);} }
             }
             if root.modal == "about": Rectangle {
-                Label { x: 24px; y: 83px; width: 399px; height: 54px; text: "NovelFa Native     /     0.3.0"; horizontal-alignment: center; font-weight: 700; font-size: 22px; }
+                Label { x: 24px; y: 83px; width: 399px; height: 54px; text: "NovelFa Native     /     0.4.0"; horizontal-alignment: center; font-weight: 700; font-size: 22px; }
                 Label { x: 24px; y: 155px; width: 399px; height: 100px; text: "رابط بومی ویندوز با Rust و Slint\nنمایش EPUB با WebView2 و PDF با PDFium\n" + root.timing; wrap: word-wrap; horizontal-alignment: center; color: Paint.muted; }
                 AboutSlint { x: 55px; width: 340px; y: 276px; height: 125px; }
             }
@@ -344,15 +388,39 @@ export component App inherits Window {
                 Action { width: 400px; y: 116px; label: "پاک‌سازی حافظهٔ جلدها"; glyph: @image-url("../assets/icons/trash-2.svg"); hit => {root.action("cache","");} }
                 Label { y: 190px; width: 400px; height: 100px; text: "کتابخانه با بتای دوم مشترک است. برای جلوگیری از تداخل ذخیره، هر بار یک نسخه را اجرا کنید. فایل‌های پشتیبان بدون رمزگذاری روی همین رایانه ذخیره می‌شوند."; color: Paint.muted; wrap: word-wrap; }
             }
-            if root.modal == "stats" || root.modal == "message": Rectangle {
-                x: 25px; y: 76px; width: 400px; height: 340px;
-                Label { y: 0; width: 400px; height: 208px; text: root.report; wrap: word-wrap; font-size: 16px; }
-                if root.modal == "stats": Rectangle {
-                    y: 236px; height: 43px;
-                    Action { x: 0; glyph: @image-url("../assets/icons/minus.svg"); hit => {root.action("goal","-5");} }
-                    Label { x: 53px; width: 292px; height: 41px; text: root.goal-label; horizontal-alignment: center; }
-                    Action { x: 360px; glyph: @image-url("../assets/icons/plus.svg"); hit => {root.action("goal","5");} }
+            if root.modal == "change-group" || root.modal == "drop-group": Rectangle {
+                x: 25px; y: 89px; width: 400px; height: 303px;
+                if root.modal == "change-group": Rectangle {
+                    Field { x: 0; y: 0; width: 400px; value <=> root.group-name; hint: "نام جدید مجموعه"; enter(s) => { root.action("renamegroup",s); } }
+                    Action { x: 0; y: 60px; width: 400px; primary: true; label: "ذخیرهٔ نام جدید"; hit => {root.action("renamegroup",root.group-name);} }
+                    Rectangle {x: 0; y: 154px; width: 400px; height: 1px; background: Paint.line;}
+                    Label {x: 0; y: 174px; width: 400px; height: 45px; text: "با حذف مجموعه، کتاب‌ها در کتابخانه می‌مانند."; color: Paint.muted; }
+                    Action { x: 0; y: 232px; width: 400px; label: "حذف مجموعه"; glyph: @image-url("../assets/icons/trash-2.svg"); hit => {root.modal = "drop-group";} }
                 }
+                if root.modal == "drop-group": Rectangle {
+                    Label {x: 0; y: 0; width: 400px; height: 98px; wrap: word-wrap; text: "مجموعهٔ «" + root.heading + "» حذف شود؟ کتاب‌های آن از کتابخانه پاک نمی‌شوند.";}
+                    Action {x: 0; y: 140px; width: 190px; label: "حذف مجموعه"; fill: #933b59; fg: white; hit => {root.action("dropgroup","");}}
+                    Action {x: 208px; y: 140px; width: 192px; label: "انصراف"; hit => {root.modal = "change-group";}}
+                }
+            }
+            if root.modal == "message": Label { x: 25px; y: 76px; width: 400px; height: 315px; text: root.report; wrap: word-wrap; font-size: 16px; }
+            if root.modal == "stats": Rectangle {
+                x: 25px; y: 70px; width: 400px; height: 340px;
+                Label { x: 0; y: 0; width: 400px; height: 66px; text: root.report; wrap: word-wrap; font-size: 15px; }
+                Rectangle {x: 0; y: 76px; width: 400px; height: 157px; background: Paint.page; border-radius: 13px;
+                    for bar[i] in root.week: Rectangle {
+                        x: 16px + i * 53px; y: 6px; width: 50px; height: 143px;
+                        Label {width: parent.width; y: 0; height: 25px; text: bar.minutes; horizontal-alignment: center; color: i == 0 ? Paint.tint : Paint.muted; font-size: 13px; }
+                        Rectangle {x: 15px; y: 31px; width: 20px; height: 78px; border-radius: 5px; background: Paint.raised;
+                            Rectangle {width: parent.width; height: max(2px,parent.height * bar.ratio); y: parent.height - self.height; border-radius: 5px; background: bar.reached ? #41b99a : bar.ratio > 0 ? Paint.tint : Paint.line;}
+                        }
+                        Label {width: parent.width; y: 113px; height: 26px; text: bar.label; font-size: 13px; horizontal-alignment: center; color: i == 0 ? Paint.tint : Paint.muted;}
+                    }
+                }
+                Label {x: 0; y: 243px; height: 32px; width: 400px; text: "هدف روزانه"; font-size: 14px; color: Paint.muted;}
+                Action { x: 0; y: 284px; glyph: @image-url("../assets/icons/minus.svg"); hint: "کاهش هدف"; hit => {root.action("goal","-5");} }
+                Label { x: 53px; y: 284px; width: 292px; height: 41px; text: root.goal-label; horizontal-alignment: center; }
+                Action { x: 360px; y: 284px; glyph: @image-url("../assets/icons/plus.svg"); hint: "افزایش هدف"; hit => {root.action("goal","5");} }
             }
         }
     }
