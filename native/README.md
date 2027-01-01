@@ -1,5 +1,11 @@
 # ناول‌فا Beta 4 — Native 0.4.0
 
+## دانلود Beta 4 — Native 0.4.0
+
+- [دانلود نسخه نصبی ویندوز ۶۴ بیتی — ۱۰ مگابایت](https://github.com/ali1234536/NovelFa/releases/download/v0.4.0-beta.4/NovelFa-Native-0.4-Setup.exe)
+- [دانلود نسخه بدون نصب ZIP — ۱۴ مگابایت](https://github.com/ali1234536/NovelFa/releases/download/v0.4.0-beta.4/NovelFa-Native-0.4-Win64.zip)
+- [دانلود سورس کامل](https://github.com/ali1234536/NovelFa/releases/download/v0.4.0-beta.4/NovelFa-Native-0.4-Source.zip)
+
 نسخه‌ی آماده‌ی ویندوز را از بخش [Releases](https://github.com/ali1234536/NovelFa/releases) دانلود کنید: نسخه‌ی نصبی با `NovelFa-Native-0.4-Setup.exe` یا نسخه‌ی ZIP که باید استخراج شود و `NovelFa-Native.exe` اجرا شود؛ هر دو فایل DLL باید کنار برنامه بمانند. راهنمای فارسی داخل فایل `README-FA.txt` است.
 
 ---
